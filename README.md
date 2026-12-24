@@ -1,94 +1,136 @@
-# TELEMETRY_OS // HARDWARE CORE v9.2
+# TELEMETRY_OS // HARDWARE CORE
 
-**A cyber-HUD desktop widget for Windows that shows live CPU / GPU / RAM / Disk telemetry, real hardware temperatures and honest camera/microphone indicators — in a compact, always-available tactical panel.**
+### Your PC's vital signs — in a sci-fi command HUD.
+
+**A razor-sharp Windows desktop widget that turns cold hardware numbers into a living, glowing cockpit.** CPU load, GPU thermals, memory pressure and disk activity — all visible at a glance, all real, with a footprint small enough to forget it's running.
 
 Built by **Amir Zarrabi** · [@amir-osburne](https://github.com/amir-osburne)
 
+[![Download latest release](https://img.shields.io/badge/⬇_Download-Latest_Release-7C5CFF?style=for-the-badge)](../../releases/latest)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)
-![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
-![UI](https://img.shields.io/badge/UI-tkinter%20%2B%20Pillow-2C5F8A)
+![Runtime](https://img.shields.io/badge/runtime-zero_dependencies-00C896)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 <p align="center">
-  <img src="assets/screenshot.png" alt="TELEMETRY_OS // HARDWARE CORE screenshot" width="356">
+  <img src="assets/screenshot.png" alt="TELEMETRY_OS // HARDWARE CORE v9.2" width="356">
 </p>
 
 ---
 
-## Highlights
+## Why you'll actually keep it on your desktop
 
-- **Live telemetry, four focused cards** — CPU, GPU, Memory and Storage, each with a big percentage readout, ring gauge, spec line, strip chart and micro-metrics (temp / load / power / clock / VRAM / fan / cache / IOPS / health).
-- **Real hardware sensors** — a tiny elevated .NET helper built on **LibreHardwareMonitorLib 0.9.6 + PawnIO** reads real CPU package temperature, GPU temperature, fan, package power and clocks. If the UAC prompt is declined, the widget keeps running with real GPU temp via ATI ADL and smooth estimators for the rest.
-- **Honest privacy indicators** — the `CAM` and `MIC` pills turn amber when a camera or microphone is actually in use:
-  - **MIC** — detects active WASAPI capture sessions through Core Audio (works with any app: browser, WinMM recorder, etc.).
-  - **CAM** — reads the Windows ConsentStore registry for active webcam access.
-- **Cyber-HUD design** — tactical glass cards, glowing ring gauges, animated orbit ring, CRT-style strip charts, scanlines and alert borders — rendered at 30 fps with additive light layers at 2× resolution.
-- **Incremental tile renderer** — the widget is split into ~29 independent image tiles, each redrawn and uploaded **only when its quantized state changes**. Decorative animations (GPU orbit, GPU waves, oscilloscope) are synchronized at a low update rate. This cut CPU usage from ~46–49 % of one core to an average ~17–20 % of one core (2–2.5× lower).
-- **Practical desktop behaviour** — sits behind normal windows by default, draggable (position persists), hover tooltips show top processes per card, right-click menu for *Always on top* / *Exit*, single-instance mutex.
-- **Zero runtime dependencies** — shipped as a single standalone `SystemMonitor.exe`; no Python installation needed.
+- **It looks like nothing else.** Tactical-glass cards, neon ring gauges, orbiting GPU core, CRT strip charts and additive glow — rendered at 30 fps. Not another grey Task Manager clone.
+- **It tells the truth.** Real CPU package temperature, real GPU temperature, fan speed and package power through LibreHardwareMonitor + PawnIO — not made-up numbers.
+- **Your webcam and mic can't lie to you either.** The `CAM` and `MIC` pills glow amber when an app is *actually* using them, not when it merely has permission.
+- **It doesn't eat the CPU it's supposed to be watching.** An incremental tile renderer redraws **only** the parts that changed — cutting CPU use to less than half of the first build (see [Performance](#performance)).
+- **Zero install, zero dependencies.** One portable `SystemMonitor.exe`. No Python, no runtime, no background services. Double-click and it lives on your desktop.
+- **It stays out of your way.** Sits *behind* your normal windows, saves its position, shows top processes only when you hover, and exposes a single right-click menu.
 
-## Download
+## The feature tour
 
-Grab the latest build from the [**Releases**](../../releases/latest) page:
+### 1. CPU card — the pulse
+- Giant live utilisation readout + glowing ring gauge with an animated sweep.
+- Per-core activity strip so you can spot a single pegged core instantly.
+- Live strip chart of CPU load history.
+- Micro-metrics row: **package temperature · load · package power · clock speed**.
+- Hover for the top processes currently eating CPU.
 
-| File | Description |
+### 2. GPU card — the engine room
+- GPU utilisation ring with an animated **orbiting-core gauge**.
+- Dual-wave scrolling graph — a signature piece of the HUD.
+- **Real GPU temperature and fan speed**, VRAM usage, board power and core clock.
+- Hover for the top processes by GPU memory / engine usage.
+
+### 3. Memory card — the cache
+- Used-RAM percentage and a dual-layer ring: RAM pressure + standby cache.
+- Memory graph with separate used and cache bands.
+- Micro-metrics: **cache size · free RAM · memory power · bus clock**, along with RAM type and speed (`DDR4 / DDR5 / LPDDR5 …`).
+- Hover for the single biggest RAM consumer.
+
+### 4. Storage card — the I/O deck
+- Disk activity percentage, read/write graph and an independent activity readout inside the ring.
+- Micro-metrics: **IOPS · drive health · active time · power draw**.
+- Disk model and capacity from WMI.
+- Hover for top disk-I/O processes.
+
+### 5. Header, footer & HUD extras
+- **System state chip** — `NOMINAL` / `ELEVATED` / `CRITICAL`, reacting to load and temperature.
+- Live CPU temperature badge, total package power, and a miniature **oscilloscope** tracing CPU rhythm.
+- **Network speed** (up/down) in the footer.
+- Hottest core temperature + top RAM process on the right — a quick "what's hot, what's hungry" answer.
+- **Alert borders** pulse around a card when its load or temperature crosses warning levels.
+- **Interactions**
+  - Drag anywhere to move — position is saved for next time.
+  - Hover a card → top-process tooltip.
+  - Hover the top-right corner → close button.
+  - Right-click → **Always on top** / **Exit**.
+  - Single-instance guard so you never end up with duplicates.
+  - Runs behind normal windows by default, just like a proper desktop widget.
+
+## Honest privacy indicators
+
+| Pill | What it detects | How |
+| --- | --- | --- |
+| **MIC** | Any application actively capturing from a microphone | Windows Core Audio / WASAPI capture-session enumeration |
+| **CAM** | Any application with an active webcam capture | Windows ConsentStore camera access registry |
+
+Amber = active, grey = idle. Works with browsers, recorders, meeting apps — anything that goes through Windows.
+
+## Real sensors, with a graceful fallback
+
+On first launch Windows shows a **UAC** prompt for the tiny bundled helper (`SystemMonitorSensors.exe`, built on **LibreHardwareMonitorLib 0.9.6 + PawnIO**). Approve it once and you get real CPU/GPU temperatures, GPU fan, package power and clocks. The helper runs only while the widget is open and shuts down with it.
+
+Decline UAC? The widget still runs and still shows real data:
+
+- GPU temperature remains real on AMD cards through ATI ADL (no elevation required).
+- CPU temperature, fan, power and clocks fall back to smooth, load-based estimates.
+
+Load, memory, VRAM, disk, network and GPU-engine usage are *always* real, with no elevation needed.
+
+## Performance
+
+| Build | CPU usage (one logical core) | What changed |
+| --- | --- | --- |
+| v9.2 initial | 46–49 % | Full-widget 356×812 repaint + full-image upload every frame |
+| v9.2 final | **~17–20 % avg** (up to ~27 % under heavy system load) | Per-tile incremental rendering, state-keyed redraws, synchronized decorative animation |
+
+How the tile renderer works:
+
+- The widget is divided into ~29 small, non-overlapping `PhotoImage` tiles — every gauge, big percentage, graph, core strip and alert border gets its own image.
+- Each tile owns a **quantized state key**. If the key hasn't changed, the tile is skipped completely: no drawing, no downsampling, no composition, no upload.
+- In steady state only the oscilloscope, the GPU orbit ring, the GPU graph and genuinely changing readouts do any work.
+- Purely decorative animations are synchronized at a low update rate, so frames with no visible change stay truly idle.
+
+## Tech stack
+
+| Layer | Technology |
 | --- | --- |
-| `SystemMonitor.exe` | Standalone portable executable (Windows 10/11 x64) |
-| `SystemMonitor-Windows.zip` | Same executable + Persian README |
-| `README.txt` | Persian user guide |
+| Language | Python 3 |
+| UI | `tkinter` canvas, per-tile `PhotoImage` layers |
+| 2× light rendering | Pillow — additive `ImageChops` light layers, `reduce(2)` downsample |
+| Metrics | `psutil`, Windows PDH counters (`ctypes`), WMI, ATI ADL |
+| Privacy | Core Audio COM / WASAPI, ConsentStore registry |
+| Sensor helper | C# (.NET Framework) + LibreHardwareMonitorLib + PawnIO |
+| Packaging | PyInstaller single-file windowed executable |
 
-## Usage
+## Download & run
 
-1. Run `SystemMonitor.exe`.
-2. Approve the **UAC** prompt for `SystemMonitorSensors.exe` once — this starts the elevated sensor helper (it exits automatically when the widget closes).
-   - If you decline, the widget still works: GPU temperature is read through ATI ADL (AMD cards), while CPU temperature, fan, power and clocks fall back to load-based estimates.
-3. The widget appears at its saved position, behind normal windows.
-   - **Drag** to move it (position is remembered).
-   - **Hover** over a card to see the top processes using that resource.
-   - **Hover the top-right corner** for the close button; **right-click** for *Always on top* / *Exit*.
+1. Grab **`SystemMonitor.exe`** from the [latest release](../../releases/latest) (or `SystemMonitor-Windows.zip` for the exe + Persian guide).
+2. Double-click it. Approve the one-time UAC prompt for real hardware sensors (or decline — it still works).
+3. Optional: put a shortcut in `shell:startup` to launch with Windows.
 
-Configuration is stored in `%APPDATA%\TelemetryOS\config.json`; the helper writes sensor samples to `%LOCALAPPDATA%\TelemetryOS\sensors.json`.
-
-## How it works
-
-### Telemetry pipeline
-
-| Source | What it provides |
-| --- | --- |
-| `psutil` | CPU utilisation (total + per-core), memory, disk I/O, network, process list |
-| `PDH` (Performance Data Helper) | GPU engine utilisation, per-process GPU/disk counters, standby cache (via `ctypes`) |
-| `ATI ADL` | Real AMD GPU temperature without elevation |
-| Elevated helper (`sensors/`) | CPU package temp, GPU temp, fan, package power, clocks via LibreHardwareMonitor + PawnIO |
-| WMI | CPU/GPU model, memory type & speed, disk model/health |
-| Core Audio (WASAPI) | Active microphone capture sessions |
-| ConsentStore registry | Active webcam access |
-
-A background worker polls sensors about once per second; the UI eases displayed values with a delta-time EMA so numbers and graphs move smoothly without waiting for the next sample.
-
-### Rendering pipeline
-
-- All static chrome (cards, labels, bevels, scanlines, glows) is pre-rendered once into an RGB base canvas (`BASE`).
-- Dynamic elements are drawn per frame as an **additive light layer** at 2× resolution, downsampled with `Image.reduce(2)` and added onto the base crop.
-- With the **tiled renderer** (`_Tile` + `_ShiftDraw`), every gauge/graph/strip/alert border is its own small `PhotoImage` with a quantized state key. Unchanged tiles are skipped entirely, so in steady state only the oscilloscope, GPU orbit ring, GPU graph and any genuinely changing readouts cost anything.
-- The 30 fps scheduler uses absolute deadlines plus `winmm.timeBeginPeriod(1)` to keep frame pacing steady.
-
-### Privacy pills
-
-- **MIC**: enumerates Windows audio capture sessions (`IAudioSessionManager2` via Core Audio COM) and lights up while any session is actually capturing.
-- **CAM**: checks `HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam` timestamps for apps with a live camera session (registry latency ~1–2 s as Windows updates it).
+> Windows 10/11 x64 · ~38.7 MB portable exe · no installer · runs only while open.
 
 ## Build from source
-
-Requirements: Windows 10/11 x64, Python 3.12+ with `pillow`, `psutil` and `pyinstaller`.
 
 ```bat
 python -m pip install pillow psutil pyinstaller
 build.bat
 ```
 
-`build.bat` produces `release\SystemMonitor.exe` with PyInstaller (`--onefile --windowed`) and bundles `sensors\` via `--add-data`.
+`build.bat` runs PyInstaller (`--onefile --windowed`) and bundles `sensors/` into `release\SystemMonitor.exe`.
 
-The elevated sensor helper is a single C# file (`sensors\SensorBridge.cs`) compiled against `LibreHardwareMonitorLib.dll` with the .NET Framework 4.x compiler:
+The elevated helper is a single C# file (`sensors\SensorBridge.cs`):
 
 ```bat
 csc.exe /nologo /target:winexe /optimize+ /r:LibreHardwareMonitorLib.dll /out:SystemMonitorSensors.exe SensorBridge.cs
@@ -98,29 +140,54 @@ csc.exe /nologo /target:winexe /optimize+ /r:LibreHardwareMonitorLib.dll /out:Sy
 
 ```text
 telemetry-os-hardware-core/
-├─ monitor.py                  # full widget source (~3,300 lines)
+├─ monitor.py                   # full widget source (~3,300 lines)
 ├─ sensors/
-│  ├─ SensorBridge.cs          # elevated helper source (LibreHardwareMonitor + PawnIO)
-│  ├─ SystemMonitorSensors.exe # compiled helper
-│  └─ *.dll                    # helper dependencies
-├─ assets/
-│  └─ screenshot.png
-├─ build.bat                   # PyInstaller build script
+│  ├─ SensorBridge.cs           # elevated sensor helper (LibreHardwareMonitor + PawnIO)
+│  ├─ SystemMonitorSensors.exe  # compiled helper
+│  ├─ build_helper.bat
+│  └─ *.dll                     # helper dependencies
+├─ assets/screenshot.png
+├─ build.bat                    # PyInstaller build script
 ├─ icon.ico
 ├─ LICENSE
 └─ README.md
 ```
 
-## Notes & limitations
+## Good to know
 
-- Built for Windows 10/11 x64. Some features (PDH counters, Core Audio, registry, ADL) are Windows-specific by design.
-- Camera detection relies on Windows ConsentStore entries, so it follows Windows' own reporting (a short delay is normal).
-- The sensor helper requires elevation only because hardware sensor access on modern Windows needs a signed kernel driver (PawnIO). The helper runs only while the widget is open.
-- Third-party components bundled in `sensors/`: **LibreHardwareMonitorLib 0.9.6** (MPL-2.0) and **PawnIO** — see their respective licenses.
+- Windows 10/11 x64 only — PDH, Core Audio, ConsentStore and ADL are Windows APIs by design.
+- Camera state follows the Windows ConsentStore, so it can trail real activity by a second or two.
+- The helper needs elevation only because modern CPU/GPU sensor access uses a signed kernel driver. It is started on demand and exits with the widget.
+- Bundled third-party components in `sensors/`: **LibreHardwareMonitorLib 0.9.6** (MPL-2.0) and **PawnIO**.
+
+---
 
 ## فارسی
 
-ویجت دسکتاپ ویندوز با ظاهر HUD سایبری که مصرف زندهٔ CPU، GPU، RAM و دیسک، دمای واقعی سخت‌افزار (از طریق برنامهٔ کمکی ارتقایافته با LibreHardwareMonitor + PawnIO) و وضعیت واقعی دوربین/میکروفون را نشان می‌دهد. خروجی نهایی یک فایل اجرایی مستقل (`SystemMonitor.exe`) بدون نیاز به نصب پایتون است. رندر ویجت کاشی‌ای/افزایشی است و فقط بخش‌های تغییریافته بازترسیم می‌شوند؛ در نتیجه مصرف CPU نسبت به نسخهٔ اولیه بیش از نصف کاهش یافته است.
+### ضربان رایانه‌تان، روی یک هد‌آپ سایبری
+
+**TELEMETRY_OS // HARDWARE CORE** یک ویجت دسکتاپ ویندوز است که اعداد خام سخت‌افزار را به یک کابین خلبان زنده و درخشان تبدیل می‌کند: مصرف CPU، دمای GPU، فشار حافظه و فعالیت دیسک، همه در یک نگاه — همه واقعی — با مصرفی که تقریباً فراموشش می‌کنید.
+
+**چرا دوستش دارید؟**
+
+- **ظاهری که شبیه هیچ چیز دیگری نیست:** کارت‌های شیشه‌ای تاکتیکی، گیج‌های حلقه‌ای نئونی، هستهٔ مداری GPU، نمودارهای CRT و درخشش لایه‌ای.
+- **داده‌های واقعی، نه نمایشی:** دمای واقعی CPU و GPU، سرعت فن و توان مصرفی با LibreHardwareMonitor + PawnIO.
+- **نشانگرهای صادق دوربین و میکروفون:** قرص‌های `CAM` و `MIC` فقط وقتی که برنامه‌ای *واقعاً* در حال استفاده است کهربایی می‌شوند.
+- **سبک روی CPU:** رندر کاشی‌ای افزایشی فقط بخش‌های تغییرکرده را می‌کشد؛ مصرف CPU از ~۵۰٪ یک هسته به میانگین ~۱۷–۲۰٪ یک هسته رسیده است.
+- **بدون نصب و بدون وابستگی:** فقط یک فایل `SystemMonitor.exe`؛ نه پایتون لازم است، نه نصب‌کننده.
+- **سر راه شما نیست:** پشت پنجره‌های معمولی می‌ماند، جای خود را به خاطر می‌سپارد و جز با هاور یا راست‌کلیک مزاحم نمی‌شود.
+
+**امکانات کلیدی**
+
+- **کارت CPU:** درصد مصرف زنده، گیج حلقه‌ای، نوار فعالیت هر هسته، نمودار تاریخچه، دما/بار/توان/فرکانس و تولتیپ پروسه‌های پرمصرف.
+- **کارت GPU:** مصرف GPU، حلقهٔ مداری متحرک، نمودار موج دوتایی، دمای واقعی، فن، VRAM، توان و فرکانس.
+- **کارت رم:** درصد مصرف و حلقهٔ دولایه (مصرف + کش)، نمودار مصرف/کش، نوع و سرعت رم، کش/آزاد/توان/باس و پرمصرف‌ترین پروسه.
+- **کارت دیسک:** درصد فعالیت، نمودار خواندن/نوشتن، IOPS، سلامت، توان، مدل و ظرفیت دیسک.
+- **هدر و فوتر:** وضعیت سیستم (`NOMINAL / ELEVATED / CRITICAL`)، دمای CPU، توان کل، اسیلوسکوپ زنده، سرعت شبکه، داغ‌ترین هسته و پرمصرف‌ترین پروسهٔ رم.
+- **تعامل‌ها:** جابه‌جایی با درگ و ذخیرهٔ موقعیت، تولتیپ پروسه‌ها، دکمهٔ بستن در گوشه، منوی راست‌کلیک (همیشه بالا / خروج) و تک‌نمونه‌ای.
+- **حسگر واقعی با افت امن:** با تأیید UAC یک بار، حسگر ارتقایافته فعال می‌شود؛ با رد کردن آن هم دمای GPU روی کارت‌های AMD واقعی می‌ماند و بقیه با تخمین نرم محاسبه می‌شود.
+
+**دریافت:** از بخش [Releases](../../releases/latest) فایل `SystemMonitor.exe` (یا `SystemMonitor-Windows.zip`) را دانلود کنید — ویندوز ۱۰/۱۱ ۶۴ بیتی، حدود ۳۸٫۷ مگابایت، قابل حمل.
 
 ---
 
