@@ -2,17 +2,62 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Pipes;
+using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.ServiceProcess;
 using System.Text;
 using System.Threading;
 using LibreHardwareMonitor.Hardware;
 
+[assembly: AssemblyTitle("TelemetryOS Hardware Sensor Service")]
+[assembly: AssemblyDescription("Reads CPU/GPU temperatures, clocks, fan and package power for the TelemetryOS desktop widget.")]
+[assembly: AssemblyCompany("Amir Zarrabi")]
+[assembly: AssemblyProduct("TelemetryOS Hardware Core")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 Amir Zarrabi. MIT License.")]
+[assembly: AssemblyVersion("9.2.1.0")]
+[assembly: AssemblyFileVersion("9.2.1.0")]
+[assembly: AssemblyInformationalVersion("9.2.1")]
+
 namespace SensorBridge
 {
+    // TelemetryOS hardware sensor.
+    //
+    //   SystemMonitorSensors.exe --service   -> Windows service (LocalSystem, auto-start)
+    //   SystemMonitorSensors.exe [interval] [outPath] [parentPid]
+    //                                        -> legacy development helper (run from source)
+    //
+    // The service samples only while the widget holds the named-pipe lease, writes an
+    // atomic JSON snapshot to %ProgramData%\TelemetryOS\sensors.json and stays idle
+    // (zero polling) when the widget is not running.  It never elevates or installs
+    // drivers at runtime; the installer sets up PawnIO once.
     class Program
     {
+        internal const string PipeName = "TelemetryOS.Sensors.v1";
+        internal const string ServiceName = "TelemetryOSSensors";
+
         static Computer _computer;
         static volatile bool _stop = false;
+        static volatile bool _serviceMode = false;
+        static volatile NamedPipeServerStream _waitPipe = null;
+        static int _clientCount = 0;
+
+        static string DataDir
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "TelemetryOS"); }
+        }
+
+        static string JsonPath
+        {
+            get { return Path.Combine(DataDir, "sensors.json"); }
+        }
+
+        static string LogPath
+        {
+            get { return Path.Combine(DataDir, "service.log"); }
+        }
 
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -35,6 +80,8 @@ namespace SensorBridge
             return true;
         }
 
+        // Used only by the legacy development helper. Installed builds let the
+        // installer put PawnIO in place once, so the service never runs installers.
         static void EnsurePawnIo()
         {
             try
@@ -55,6 +102,40 @@ namespace SensorBridge
                 for (int i = 0; i < 20 && !PawnIoPresent(); i++) Thread.Sleep(150);
             }
             catch { }
+        }
+
+        static void Log(string msg)
+        {
+            if (!_serviceMode) return;
+            try
+            {
+                File.AppendAllText(LogPath,
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + msg + "\r\n",
+                    new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        // %ProgramData%\TelemetryOS is owned by SYSTEM/Administrators; standard users
+        // may only read it so the widget can consume the snapshot without elevation.
+        static void EnsureDataDir()
+        {
+            Directory.CreateDirectory(DataDir);
+            DirectoryInfo di = new DirectoryInfo(DataDir);
+            DirectorySecurity sec = di.GetAccessControl();
+            sec.SetAccessRuleProtection(true, false);
+            foreach (FileSystemAccessRule rule in sec.GetAccessRules(true, false, typeof(SecurityIdentifier)))
+            {
+                sec.RemoveAccessRule(rule);
+            }
+            InheritanceFlags inh = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            SecurityIdentifier admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            SecurityIdentifier users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+            sec.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, inh, PropagationFlags.None, AccessControlType.Allow));
+            sec.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, inh, PropagationFlags.None, AccessControlType.Allow));
+            sec.AddAccessRule(new FileSystemAccessRule(users, FileSystemRights.ReadAndExecute, inh, PropagationFlags.None, AccessControlType.Allow));
+            di.SetAccessControl(sec);
         }
 
         static string F(double v)
@@ -78,12 +159,26 @@ namespace SensorBridge
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
                 string tmp = path + ".tmp";
                 File.WriteAllText(tmp, text, new UTF8Encoding(false));
-                for (int i = 0; i < 4; i++)
+                for (int i = 0; i < 6; i++)
                 {
                     try
                     {
-                        if (File.Exists(path)) File.Delete(path);
-                        File.Move(tmp, path);
+                        if (File.Exists(path))
+                        {
+                            try
+                            {
+                                File.Replace(tmp, path, null);
+                            }
+                            catch
+                            {
+                                File.Delete(path);
+                                File.Move(tmp, path);
+                            }
+                        }
+                        else
+                        {
+                            File.Move(tmp, path);
+                        }
                         return;
                     }
                     catch
@@ -275,7 +370,156 @@ namespace SensorBridge
             return sb.ToString();
         }
 
-        static void Main(string[] args)
+        // ------------------------------------------------------------------ service mode
+        static PipeSecurity BuildPipeSecurity()
+        {
+            PipeSecurity ps = new PipeSecurity();
+            SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            SecurityIdentifier admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            SecurityIdentifier users = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
+            ps.AddAccessRule(new PipeAccessRule(system, PipeAccessRights.FullControl, AccessControlType.Allow));
+            ps.AddAccessRule(new PipeAccessRule(admins, PipeAccessRights.FullControl, AccessControlType.Allow));
+            ps.AddAccessRule(new PipeAccessRule(users, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+            return ps;
+        }
+
+        static void ClientHandler(object state)
+        {
+            NamedPipeServerStream pipe = (NamedPipeServerStream)state;
+            try
+            {
+                byte[] buf = new byte[64];
+                while (pipe.Read(buf, 0, buf.Length) > 0) { }
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Decrement(ref _clientCount);
+                try { pipe.Dispose(); } catch { }
+            }
+        }
+
+        static void PipeListener()
+        {
+            PipeSecurity ps = BuildPipeSecurity();
+            while (!_stop)
+            {
+                NamedPipeServerStream pipe = null;
+                try
+                {
+                    pipe = new NamedPipeServerStream(PipeName, PipeDirection.In, 8, PipeTransmissionMode.Byte,
+                        PipeOptions.None, 0, 0, ps);
+                    _waitPipe = pipe;
+                    pipe.WaitForConnection();
+                    _waitPipe = null;
+                    Interlocked.Increment(ref _clientCount);
+                    ThreadPool.QueueUserWorkItem(ClientHandler, pipe);
+                    pipe = null;
+                }
+                catch (Exception)
+                {
+                    _waitPipe = null;
+                    if (!_stop) Thread.Sleep(200);
+                }
+                finally
+                {
+                    if (pipe != null)
+                    {
+                        try { pipe.Dispose(); } catch { }
+                    }
+                }
+            }
+        }
+
+        internal static void RequestStop()
+        {
+            _stop = true;
+            try
+            {
+                NamedPipeServerStream p = _waitPipe;
+                if (p != null) p.Dispose();
+            }
+            catch { }
+        }
+
+        internal static void ServiceMain()
+        {
+            _serviceMode = true;
+            _stop = false;
+            try { EnsureDataDir(); } catch (Exception e) { _serviceMode = false; Log("datadir failed: " + e.Message); _serviceMode = true; }
+            try
+            {
+                if (File.Exists(LogPath) && new FileInfo(LogPath).Length > 262144) File.Delete(LogPath);
+            }
+            catch { }
+            try { File.Delete(JsonPath); } catch { }
+            Log("service starting, PawnIO=" + PawnIoPresent());
+
+            try
+            {
+                _computer = new Computer()
+                {
+                    IsCpuEnabled = true,
+                    IsGpuEnabled = true,
+                    IsMemoryEnabled = false,
+                    IsMotherboardEnabled = false,
+                    IsControllerEnabled = false,
+                    IsStorageEnabled = false,
+                    IsNetworkEnabled = false
+                };
+                _computer.Open();
+                Log("hardware opened");
+            }
+            catch (Exception e)
+            {
+                Log("hardware open failed: " + e.GetType().Name + ": " + e.Message);
+            }
+
+            Thread listener = new Thread(PipeListener);
+            listener.IsBackground = true;
+            listener.Name = "TelemetryOS pipe listener";
+            listener.Start();
+
+            int interval = 700;
+            Stopwatch sw = Stopwatch.StartNew();
+            long lastSample = -1000000;
+            bool active = false;
+            while (!_stop)
+            {
+                try
+                {
+                    if (Volatile.Read(ref _clientCount) > 0)
+                    {
+                        if (!active)
+                        {
+                            active = true;
+                            lastSample = -1000000;
+                            Log("widget connected");
+                        }
+                        if (sw.ElapsedMilliseconds - lastSample >= interval)
+                        {
+                            lastSample = sw.ElapsedMilliseconds;
+                            WriteAtomic(JsonPath, Build(true));
+                        }
+                    }
+                    else if (active)
+                    {
+                        active = false;
+                        Log("widget disconnected; idle");
+                    }
+                }
+                catch (Exception e)
+                {
+                    Log("sample error: " + e.Message);
+                }
+                for (int i = 0; i < 10 && !_stop; i++) Thread.Sleep(10);
+            }
+            try { if (_computer != null) _computer.Close(); } catch { }
+            Log("service stopped");
+        }
+
+        // ------------------------------------------------------------------ legacy helper mode
+        static void RunLegacy(string[] args)
         {
             int interval = 700;
             string outPath = null;
@@ -355,6 +599,53 @@ namespace SensorBridge
                     Thread.Sleep(Math.Min(step, interval - waited));
             }
             try { if (_computer != null) _computer.Close(); } catch { }
+        }
+
+        static void Main(string[] args)
+        {
+            if (args.Length > 0 && args[0] == "--service")
+            {
+                ServiceBase.Run(new SensorService());
+                return;
+            }
+            RunLegacy(args);
+        }
+    }
+
+    public class SensorService : ServiceBase
+    {
+        private Thread _worker;
+
+        public SensorService()
+        {
+            this.ServiceName = Program.ServiceName;
+            this.CanStop = true;
+            this.CanShutdown = true;
+            this.AutoLog = true;
+        }
+
+        protected override void OnStart(string[] args)
+        {
+            _worker = new Thread(Program.ServiceMain);
+            _worker.IsBackground = true;
+            _worker.Name = "TelemetryOS sensor worker";
+            _worker.Start();
+        }
+
+        protected override void OnStop()
+        {
+            Program.RequestStop();
+            try
+            {
+                if (_worker != null) _worker.Join(8000);
+            }
+            catch { }
+        }
+
+        protected override void OnShutdown()
+        {
+            OnStop();
+            base.OnShutdown();
         }
     }
 }

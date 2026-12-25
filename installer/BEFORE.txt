@@ -1,0 +1,32 @@
+﻿TelemetryOS Hardware Core 9.2.1 — Setup
+
+This wizard installs:
+
+  •  TelemetryOS desktop widget  (C:\Program Files\TelemetryOS)
+     A compact live HUD for CPU, GPU, RAM and disk. Sits behind normal windows.
+
+  •  TelemetryOS Sensor Service  (starts automatically with Windows)
+     Reads real CPU/GPU temperatures, clocks, fan and power through the signed
+     PawnIO driver. The widget talks to this service directly, so Windows will
+     NOT ask for administrator permission (UAC) when you launch it.
+
+  •  PawnIO kernel driver  (installed once, during setup, only if missing)
+
+Default options (you can change them on the Tasks page):
+
+  [x] Start TelemetryOS automatically when I sign in to Windows
+  [ ] Create a desktop shortcut
+
+Uninstall: Settings > Apps > TelemetryOS Hardware Core, or the Start Menu shortcut.
+Uninstalling removes the widget, the sensor service and the ProgramData snapshot.
+
+──────────────────────────────────────────────────────────────────────────────
+فارسی:
+
+این ویزارد برنامه را در Program Files نصب می‌کند، سرویس حسگر را به‌صورت دائمی
+(اجرا با استارت ویندوز) ثبت می‌کند و درایور امضاشدهٔ PawnIO را یک‌بار نصب می‌کند.
+بعد از نصب دیگر هنگام اجرا هیچ درخواست دسترسی Administrator (UAC) نمایش داده
+نمی‌شود. گزینهٔ «اجرا با شروع ویندوز» به‌صورت پیش‌فرض فعال است.
+
+Version 9.2.1  ·  Amir Zarrabi  ·  MIT License
+https://github.com/amir-osburne/telemetry-os-hardware-core

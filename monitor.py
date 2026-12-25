@@ -779,21 +779,30 @@ import shutil
 import sys
 import zlib
 
-# ------------------------------------------------------------------ hardware sensor helper
-# A small elevated .NET helper (LibreHardwareMonitor) writes real CPU/GPU temps,
-# clocks, fan and package power into a tiny JSON snapshot.  Without it we fall
-# back to the non-elevated ATI ADL GPU temperature and to smooth estimators.
+# ------------------------------------------------------------------ hardware sensor service
+# Installed builds read real CPU/GPU temperatures, clocks, fan and package power
+# from the TelemetryOS Sensor Service (a LocalSystem Windows service).  The widget
+# holds a lightweight named-pipe lease and reads a tiny JSON snapshot from
+# ProgramData, so it never needs administrator rights (no UAC prompts).  Running
+# from source (development) keeps a legacy elevated helper as a fallback.
 _APP_DATA = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "TelemetryOS")
-SENSOR_JSON = os.path.join(_APP_DATA, "sensors.json")
+LEGACY_SENSOR_JSON = os.path.join(_APP_DATA, "sensors.json")
+_PROGRAM_DATA = os.environ.get("PROGRAMDATA") or r"C:\ProgramData"
+SERVICE_DATA_DIR = os.path.join(_PROGRAM_DATA, "TelemetryOS")
+SERVICE_JSON = os.path.join(SERVICE_DATA_DIR, "sensors.json")
+SENSOR_JSON = SERVICE_JSON
+SERVICE_PIPE_NAME = r"\\.\pipe\TelemetryOS.Sensors.v1"
 SENSOR_FILES = ("SystemMonitorSensors.exe", "LibreHardwareMonitorLib.dll", "HidSharp.dll", "System.CodeDom.dll")
 SENSOR_MAX_AGE = 4.0
 SENSOR_INTERVAL_MS = 700
-_SENSOR_STATE = {"tried": False}
+_SENSOR_STATE = {"tried": False, "next_retry": 0.0, "service": False, "legacy": False, "tick": 0.0}
+_SERVICE_PIPE = [None]
+_SERVICE_PIPE_PING = [0.0]
 
 
-def read_sensor_helper():
+def _read_json_snapshot(path):
     try:
-        with open(SENSOR_JSON, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             d = json.load(f)
         t = float(d.get("t", 0.0))
         age = time.time() - t
@@ -802,6 +811,90 @@ def read_sensor_helper():
         return d
     except Exception:
         return None
+
+
+def read_sensor_helper():
+    d = _read_json_snapshot(SERVICE_JSON)
+    if d is not None:
+        return d
+    return _read_json_snapshot(LEGACY_SENSOR_JSON)
+
+
+def _k32():
+    k = getattr(_k32, "_dll", None)
+    if k is None:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p, wt.DWORD, wt.DWORD, ctypes.c_void_p]
+        k.CreateFileW.restype = ctypes.c_void_p
+        k.WriteFile.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD), ctypes.c_void_p]
+        k.WriteFile.restype = wt.BOOL
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        k.CloseHandle.restype = wt.BOOL
+        _k32._dll = k
+    return k
+
+
+def _service_installed():
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\TelemetryOS") as k:
+            winreg.QueryValueEx(k, "InstallDir")
+            return True
+    except OSError:
+        return False
+
+
+def _close_service_pipe():
+    h = _SERVICE_PIPE[0]
+    _SERVICE_PIPE[0] = None
+    if h is not None:
+        try:
+            _k32().CloseHandle(h)
+        except Exception:
+            pass
+
+
+def _connect_sensor_service():
+    if _SERVICE_PIPE[0] is not None:
+        return True
+    try:
+        k = _k32()
+        h = k.CreateFileW(SERVICE_PIPE_NAME, 0x40000000, 0, None, 3, 0, None)
+        if not h or h == 2 ** 64 - 1 or h == -1:
+            return False
+        _SERVICE_PIPE[0] = h
+        _SERVICE_PIPE_PING[0] = time.time()
+        return True
+    except Exception:
+        return False
+
+
+def maintain_sensor_link():
+    """Keep the named-pipe lease to the sensor service alive; reconnect if it restarts."""
+    h = _SERVICE_PIPE[0]
+    if h is not None:
+        now = time.time()
+        if now - _SERVICE_PIPE_PING[0] >= 1.5:
+            _SERVICE_PIPE_PING[0] = now
+            try:
+                buf = ctypes.create_string_buffer(b"\0", 1)
+                written = wt.DWORD(0)
+                ok = _k32().WriteFile(h, buf, 1, ctypes.byref(written), None)
+                if not ok:
+                    _close_service_pipe()
+            except Exception:
+                _close_service_pipe()
+        if _SERVICE_PIPE[0] is not None:
+            return True
+    if _SENSOR_STATE.get("legacy"):
+        return False
+    now = time.time()
+    if now < _SENSOR_STATE.get("next_retry", 0.0):
+        return False
+    _SENSOR_STATE["next_retry"] = now + 3.0
+    if _connect_sensor_service():
+        _SENSOR_STATE["service"] = True
+        return True
+    return False
 
 
 def ensure_sensor_helper():
@@ -881,10 +974,17 @@ def ensure_sensor_helper():
 
 
 def launch_sensor_helper(force=False):
-    """Ask (UAC) for the elevated sensor helper; safe to call once at startup."""
+    """Connect to the installed sensor service (no UAC). Development runs from source
+    fall back to the legacy elevated helper; installed builds never prompt for UAC."""
     if _SENSOR_STATE["tried"] and not force:
         return False
     _SENSOR_STATE["tried"] = True
+    if maintain_sensor_link():
+        return True
+    if _service_installed() or getattr(sys, "frozen", False):
+        # The Windows service starts on its own; maintain_sensor_link() reconnects when ready.
+        _SENSOR_STATE["service"] = True
+        return False
     if not force and read_sensor_helper() is not None:
         return True
     exe = ensure_sensor_helper()
@@ -894,9 +994,12 @@ def launch_sensor_helper(force=False):
         sh = ctypes.WinDLL("shell32", use_last_error=True)
         sh.ShellExecuteW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, ctypes.c_int]
         sh.ShellExecuteW.restype = ctypes.c_void_p
-        args = '%d "%s" %d' % (SENSOR_INTERVAL_MS, SENSOR_JSON, os.getpid())
+        args = '%d "%s" %d' % (SENSOR_INTERVAL_MS, LEGACY_SENSOR_JSON, os.getpid())
         r = sh.ShellExecuteW(None, "runas", exe, args, os.path.dirname(exe), 0)
-        return bool(r and int(r) > 32)
+        if r and int(r) > 32:
+            _SENSOR_STATE["legacy"] = True
+            return True
+        return False
     except Exception:
         return False
 
@@ -2896,6 +2999,9 @@ def main():
 
     def tick():
         now = time.perf_counter()
+        if now - _SENSOR_STATE["tick"] > 0.5:
+            _SENSOR_STATE["tick"] = now
+            maintain_sensor_link()
         if clk["last"] is None:
             dt = FRAME_DT
         else:
